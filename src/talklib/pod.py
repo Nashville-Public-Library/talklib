@@ -83,6 +83,12 @@ The error from the SSH library is: {e}"
             self.notifications.send_notifications(message=to_send, subject='Error')
             raise e
 
+    def download_preroll(self) -> None:
+        self.notifications.prep_syslog(message="Attempting to download preroll audio from assets server...")
+        self.connection.get(remote="pod_preroll.mp3")
+        self.notifications.prep_syslog(message="Successfully downloaded preroll audio from assets server")
+        return
+
     def delete_file(self, file: str, folder: str) -> None:
         try:
             self.notifications.prep_syslog(message=f"Attempting to delete '{file}' from {folder}/ on server")
@@ -389,13 +395,18 @@ class TLPod(BaseModel):
     
     @model_validator(mode='after')
     def check_apache_assets_server(self):
-        '''Check that the Assets server is reachable via HTTP and notify staff if not. Do not hault automation'''
+        '''Warn if the Assets server is unavailable via HTTPS; never halt automation for this check.'''
         url: str = "https://assets.library.nashville.gov"
-        req_get = requests.get(url=url)
-        req_post = requests.post(url=url)
-        if not (req_get.ok and req_post.ok):
-            to_send: str = "It looks like Apache may not be running on the Assets server. We are unable to make HTTPS requests...automation should be able to continue via SSH."
-            self.notifications.send_notifications(message=to_send, subject="Warning", syslog_level="Warning")
+        try:
+            response = requests.get(url=url, timeout=5)
+            response.raise_for_status()
+        except requests.exceptions.RequestException as e:
+            to_send: str = f"The Assets server HTTPS check failed. Automation will continue via SSH. Error: {e}"
+            try:
+                self.notifications.send_notifications(message=to_send, subject="Warning", syslog_level="warning")
+            except Exception as notification_error:
+                # Notification services may also be unavailable during a network outage.
+                print(f"{to_send}\nUnable to send warning notifications: {notification_error}")
 
         return self
     
@@ -505,19 +516,10 @@ class TLPod(BaseModel):
         return output_filename
 
     def download_preroll(self):
-        download_URL = "https://assets.library.nashville.gov/talkinglibrary/pod_preroll.mp3"
-        input_file = 'preroll.mp3'
-        self.notifications.prep_syslog(message=f"Attempting to download preroll audio from {download_URL}...")
-        with open (input_file, mode='wb') as downloaded_file:
-            try:
-                a = requests.get(download_URL)
-                downloaded_file.write(a.content)
-                downloaded_file.close()
-            except (Exception, requests.exceptions.RequestException) as e:
-                self.notifications.send_notifications(message=f"Cannot download {download_URL}. Exception: {e}", subject="Error")
-                raise e
-        self.notifications.prep_syslog(message="preroll audio successfully downloaded")
-        return downloaded_file.name
+        '''this is absolutely horrible but i am in a crunch at the moment while Apache on Assets is down...'''
+        input_file = 'pod_preroll.mp3'
+        self.ssh.download_preroll()
+        return input_file
     
     def post_cleaup(self):
         self.notifications.prep_syslog(message="looking for local files to delete...")
