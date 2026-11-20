@@ -401,7 +401,7 @@ class TLPod(BaseModel):
             response = requests.get(url=url, timeout=5)
             response.raise_for_status()
         except requests.exceptions.RequestException as e:
-            to_send: str = f"The Assets server HTTPS check failed. Automation will continue via SSH. Error: {e}"
+            to_send: str = f"The Assets server HTTPS check failed. Apache might be down, so please check manually. talklib Automation uses SSH and will continue. Error: {e}"
             try:
                 self.notifications.send_notifications(message=to_send, subject="Warning", syslog_level="warning")
             except Exception as notification_error:

@@ -172,7 +172,8 @@ class TLShow(BaseModel):
         except FileNotFoundError as error:
             to_send = (
 f"There was a problem with {self.show}.\n\n\
-It looks like the source file doesn't exist. Here is the error: {error}. Please check manually!\n\n\
+It looks like the source file doesn't exist. Here is the error: {error}.\n\n\
+Please ensure the audio file is downloaded and in the correct folder, then re-run the Python script manually!\n\n\
 {get_timestamp()}" 
 )
             self.__send_notifications(message=to_send, subject='Error')
