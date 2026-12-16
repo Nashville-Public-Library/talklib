@@ -398,7 +398,7 @@ class TLPod(BaseModel):
         '''Warn if the Assets server is unavailable via HTTPS; never halt automation for this check.'''
         url: str = "https://assets.library.nashville.gov"
         try:
-            response = requests.get(url=url, timeout=5)
+            response = requests.get(url=url, timeout=10)
             response.raise_for_status()
         except requests.exceptions.RequestException as e:
             to_send: str = f"The Assets server HTTPS check failed. Apache might be down, so please check manually. talklib Automation uses SSH and will continue. Error: {e}"
