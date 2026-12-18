@@ -78,6 +78,45 @@ AFTER you have all of the above [requirements](#requirements), install the libra
 
 ---
 
+## Clean one narration recording
+
+From a terminal with this version of talklib installed, run
+
+```powershell
+talklib --clean-audio "C:\Recordings\Morning News.wav"
+talklib --clean-audio "C:\Recordings\Article.mp3" --output "C:\Recordings\Article ready.wav"
+```
+
+To try the checkout without replacing an installed copy, start in the repository's
+`src` directory and use `python -m talklib.cli` in place of `talklib`. Local cleanup
+requires Python 3.12+ and FFmpeg on PATH. It does not use the server, email, or
+Twilio settings. No files are uploaded.
+
+- The default output is `Morning News_cleaned.wav` beside the original. Use
+  `--output` for another name. The destination folder must exist. Existing
+  files are never replaced.
+- The output is 44.1 kHz mono 16-bit PCM WAV. Temporary processing files use
+  space in the output folder. Allow about 1.4 GB per hour of source audio.
+- Cleanup samples the first minute for steady hum and background noise.
+  Use `--no-noise-reduction` to disable this step.
+- The tool shortens detected quiet runs over two seconds, including at the
+  start and end. It uses 10 ms peak measurements and blends the cut within
+  the pause. Background sounds may interrupt detection.
+- Two-pass FFmpeg loudness normalization targets -22 LUFS. Use `--no-normalize`
+  to skip it. The CLI reports measured loudness when normalization succeeds.
+- Check the printed timestamps in the **cleaned** file. They identify where
+  pauses of at least eight seconds were shortened. These are text hints only.
+  This version does not identify coughs, stutters or repeated words.
+
+The same operation is available in Python.
+
+```python
+from talklib import TLAudio
+
+result = TLAudio(r"C:\Recordings\Morning News.wav").process()
+print(result.summary())
+```
+
 ## About WireReady
 
 Before we begin, a general note:

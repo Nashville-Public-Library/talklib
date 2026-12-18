@@ -3,28 +3,36 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
-from talklib.pod import SSH, Notifications
-
 def parse_args():
     parser = argparse.ArgumentParser(description="use talklib in the terminal")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--clean-audio", metavar="FILE", help="clean a single WAV or MP3 recording")
+    cleanup = parser.add_argument_group("options for --clean-audio")
+    cleanup.add_argument("--output", metavar="WAV", help="new file (default: INPUT_cleaned.wav)")
+    cleanup.add_argument("--no-noise-reduction", action="store_true", help="skip hum and noise reduction")
+    cleanup.add_argument("--no-normalize", action="store_true", help="skip loudness normalization")
 
     feed_template_help = "Generate an RSS feed template in the current directory"
-    parser.add_argument('--feed-template', action='store_true', help=feed_template_help, required=False)
+    actions.add_argument('--feed-template', action='store_true', help=feed_template_help)
 
     new_podcast_directory_help = "Creates a new podcast directory on the server with the value you pass in. \
         You MUST have an RSS feed (feed.xml) and logo (image.jpg) in the current directory."
-    parser.add_argument('--new-pod-dir', type=str, help=new_podcast_directory_help, required=False)
+    actions.add_argument('--new-pod-dir', type=str, help=new_podcast_directory_help)
 
     download_feed_help:str = "Download the RSS feed from the folder on the server you specify."
-    parser.add_argument('--download-feed', type=str, help=download_feed_help, required=False)
+    actions.add_argument('--download-feed', type=str, help=download_feed_help)
 
     upload_feed_help:str = "Upload the RSS feed to the folder on the server you specify."
-    parser.add_argument('--upload-feed', type=str, help=upload_feed_help, required=False)
+    actions.add_argument('--upload-feed', type=str, help=upload_feed_help)
 
     args = parser.parse_args()
+    if args.clean_audio is None and (args.output or args.no_noise_reduction or args.no_normalize):
+        parser.error("audio options require --clean-audio FILE")
     return args
 
 def get_SSH():
+    from talklib.pod import SSH, Notifications
+
     Notifications.prefix = "talklib CLI"
     notifications = Notifications()
     notifications.notify.email_enable = False
@@ -73,6 +81,21 @@ def main():
         return print("talklib -h for help")
     args = parse_args()
 
+    if args.clean_audio is not None:
+        from talklib.audio import TLAudio
+
+        try:
+            result = TLAudio(
+                args.clean_audio, output_file=args.output,
+                noise_reduction=not args.no_noise_reduction,
+                normalization=not args.no_normalize,
+            ).process()
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Audio cleanup failed: {exc}", file=sys.stderr)
+            return 1
+        print(result.summary())
+        return 0
+
     if args.feed_template:
         return generate_feed_template()
     if args.new_pod_dir:
@@ -112,3 +135,6 @@ feed_template: str = """
   </channel>
 </rss>
 """
+
+if __name__ == "__main__":
+    sys.exit(main())
