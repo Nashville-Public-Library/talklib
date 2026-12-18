@@ -12,6 +12,7 @@ def parse_args():
     cleanup.add_argument("--output", metavar="WAV",
                          help="override the WAV destination (overwrites). MP3 inputs are still deleted")
     cleanup.add_argument("--no-noise-reduction", action="store_true", help="skip hum and noise reduction")
+    cleanup.add_argument("--keep-mouth-clicks", action="store_true", help="skip isolated mouth click edits")
     cleanup.add_argument("--no-normalize", action="store_true", help="skip loudness normalization")
 
     feed_template_help = "Generate an RSS feed template in the current directory"
@@ -28,7 +29,8 @@ def parse_args():
     actions.add_argument('--upload-feed', type=str, help=upload_feed_help)
 
     args = parser.parse_args()
-    if args.clean_audio is None and (args.output or args.no_noise_reduction or args.no_normalize):
+    if args.clean_audio is None and (args.output or args.no_noise_reduction or args.no_normalize
+                                    or args.keep_mouth_clicks):
         parser.error("audio options require --clean-audio FILE")
     return args
 
@@ -78,6 +80,29 @@ def new_podcast_dir(name: str):
     print("done! you can now delete the local copies of the files")
     return
 
+def _clean_with_progress(audio):
+    """Keep live updates on stderr so scripts can capture the final report."""
+    if not sys.stderr.isatty() or os.environ.get("TERM", "").lower() in ("dumb", "unknown"):
+        print("Working on your file...", file=sys.stderr, flush=True)
+        return audio.process()
+
+    from rich.console import Console
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+
+    with Progress(
+        SpinnerColumn("line"), TextColumn("{task.description}"), BarColumn(),
+        TimeElapsedColumn(), console=Console(stderr=True), transient=True,
+    ) as bar:
+        task = bar.add_task("Working on your file...", total=8)
+
+        def update(completed, message):
+            bar.update(task, completed=completed, description=message, refresh=True)
+
+        result = audio.process(progress=update)
+        update(8, "Complete")
+        return result
+
+
 def main():
     if len(sys.argv) == 1: # if no arguments are passed
         return print("talklib -h for help")
@@ -87,11 +112,13 @@ def main():
         from talklib.audio import TLAudio
 
         try:
-            result = TLAudio(
+            audio = TLAudio(
                 args.clean_audio, output_file=args.output,
                 noise_reduction=not args.no_noise_reduction,
+                remove_mouth_clicks=not args.keep_mouth_clicks,
                 normalization=not args.no_normalize,
-            ).process()
+            )
+            result = _clean_with_progress(audio)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"Audio cleanup failed: {exc}", file=sys.stderr)
             return 1

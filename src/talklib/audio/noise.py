@@ -19,7 +19,7 @@ def noise_filters(profile: bytes) -> list[str]:
     """Require persistent narrow tones, or a measurable floor well below speech."""
     samples = array("f", profile)
     seconds = len(samples) // PROFILE_RATE
-    if seconds < 4:
+    if not samples:
         return []
 
     hits = dict.fromkeys(_TONES, 0)
@@ -31,23 +31,25 @@ def noise_filters(profile: bytes) -> list[str]:
                 hits[hz] += 1
     filters = [
         f"bandreject=f={hz}:width_type=h:width=3"
-        for hz, count in hits.items() if count >= 0.7 * seconds
+        for hz, count in hits.items() if seconds >= 4 and count >= 0.7 * seconds
     ]
 
-    # A strong tonal floor is not evidence of broadband hiss.
-    if not filters:
-        step = PROFILE_RATE // 20
-        powers = sorted(
-            sum(x*x for x in samples[i:i + step]) / step
-            for i in range(0, len(samples) - step + 1, step)
-        )
-        floor = 10 * math.log10(max(powers[len(powers) // 10], 1e-12))
-        voice = 10 * math.log10(max(powers[95 * len(powers) // 100], 1e-12))
-        if -66 <= floor <= -40 and voice - floor >= 20:
-            # At 44.1 kHz afftdn delays audio by two 551-sample hops.
-            # Flush the last syllable and remove the matching leading delay.
-            filters += [
-                "apad=pad_len=1102", f"afftdn=nr=6:nf={floor:.1f}:gs=5",
-                "atrim=start_sample=1102", "asetpts=PTS-STARTPTS",
-            ]
+    step = PROFILE_RATE // 20
+    powers = sorted(sum(x*x for x in samples[i:i + step]) / step
+                    for i in range(0, len(samples), step))
+    floor = 10 * math.log10(max(powers[len(powers) // 10], 1e-12))
+    voice = 10 * math.log10(max(powers[95 * len(powers) // 100], 1e-12))
+    # Use the quieter windows, but keep both thresholds below the voice.
+    # Filtering hum must not disable broadband noise reduction.
+    # Leave more low-level treble in speech. Let the gate do more of the
+    # work between words instead of suppressing quiet harmonics throughout.
+    nf = max(-76, min(-44, voice - 25, floor + 4))
+    gate = 10 ** (max(-75, min(-42, voice - 24, floor + 9)) / 20)
+    filters += [
+        "highpass=f=55", "apad=pad_len=1102",
+        f"afftdn=nr=13:nf={nf:.1f}:gs=5",
+        # Compensate afftdn's two 551-sample hops at 44.1 kHz.
+        "atrim=start_sample=1102", "asetpts=PTS-STARTPTS",
+        f"agate=threshold={gate:.2g}:range=0.28:ratio=2.25:attack=3:release=135",
+    ]
     return filters

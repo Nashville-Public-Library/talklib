@@ -80,16 +80,24 @@ AFTER you have all of the above [requirements](#requirements), install the libra
 
 ## Clean one narration recording
 
-From a terminal with this version of talklib installed, run
+Install the optional offline speech detector in the project's virtual environment
+with `python -m pip install -e ".[audio]"` from the repository root. For a
+published version with this feature, use `python -m pip install "talklib[audio]"`.
+Then run
 
 ```powershell
 talklib --clean-audio "C:\Recordings\Morning News.wav"
 talklib --clean-audio "C:\Recordings\Article.mp3" --output "C:\Recordings\Article ready.wav"
 ```
 
+During cleanup the terminal shows the current stage, a progress bar and elapsed
+time. The bar counts processing stages, which can take different amounts of
+time. Basic terminals and redirected stderr receive a single status line.
+The final report goes to stdout.
+
 To try the checkout without replacing an installed copy, start in the repository's
 `src` directory and use `python -m talklib.cli` in place of `talklib`. Local cleanup
-requires Python 3.12+ and FFmpeg on PATH. It does not use the server, email, or
+requires Python 3.12+, the audio extra and FFmpeg on PATH. It does not use the server, email, or
 Twilio settings. No files are uploaded.
 
 - **WAV files are overwritten in place.** The tool verifies the cleaned file
@@ -101,16 +109,30 @@ Twilio settings. No files are uploaded.
   must exist. If conversion, verification, or replacement fails, the MP3 remains.
 - The output is 44.1 kHz mono 16-bit PCM WAV. Temporary processing files use
   space in the output folder. Allow about 1.4 GB per hour of source audio.
-- Cleanup samples the first minute for steady hum and background noise.
-  Use `--no-noise-reduction` to disable this step.
-- The tool shortens detected quiet runs over two seconds, including at the
-  start and end. It uses 10 ms peak measurements and blends the cut within
-  the pause. Background sounds may interrupt detection.
+- Cleanup samples the first minute to tune hum removal, a 13 dB spectral
+  noise reduction setting and a gentle gate. Actual attenuation varies with
+  the recording. Use `--no-noise-reduction` to disable these filters.
+- A local Silero speech detector estimates the first and last words. The tool
+  trims surrounding noise, fades out over 25 ms and verifies exactly 22,050
+  silent samples (0.5 seconds) at each end. If it cannot locate speech, it
+  stops without replacing the source. Check the first and last words, especially
+  when breaths overlap speech or the reader starts very quietly.
+- After click removal, the tool checks speech activity and sound levels
+  together. Room noise can remain during a pause. Breaks longer than two
+  seconds are shortened in the middle with a 10 ms crossfade. For breaks
+  detected from speech timing it leaves 64 ms of margin below the limit
+  to account for the detector's timing resolution.
 - Two-pass FFmpeg loudness normalization targets -22 LUFS. Use `--no-normalize`
   to skip it. The CLI reports measured loudness when normalization succeeds.
-- Check the printed timestamps in the **cleaned** file. They identify where
-  pauses of at least eight seconds were shortened. These are text hints only.
-  This version does not identify coughs, stutters or repeated words.
+- The tool cuts short, isolated click groups out of pauses and joins the
+  surrounding quiet audio with a 10 ms crossfade. It can include a following
+  breath that ends before the next word. These decisions use sound levels
+  and speech estimates, so other sharp sounds can be mistaken for mouth
+  clicks. Use `--keep-mouth-clicks` or `TLAudio(..., remove_mouth_clicks=False)`
+  to disable this pass independently of background noise reduction.
+- Check the printed timestamps in the **cleaned** file. They mark long pauses
+  and unusually sharp peaks near speech that were left for review. These are
+  text hints only. This version does not identify coughs, stutters or repeated words.
 
 The same operation is available in Python.
 

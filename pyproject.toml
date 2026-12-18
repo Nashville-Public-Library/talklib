@@ -12,6 +12,9 @@ dynamic = ["dependencies"]
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 
+[project.optional-dependencies]
+audio = ["silero-vad-lite==0.4.0"]
+
 [project.urls]
 Repository = "https://github.com/talkinglibrary/talklib"
 Issues = "https://github.com/talkinglibrary/talklib/issues"
