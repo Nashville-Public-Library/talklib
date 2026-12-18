@@ -92,9 +92,13 @@ To try the checkout without replacing an installed copy, start in the repository
 requires Python 3.12+ and FFmpeg on PATH. It does not use the server, email, or
 Twilio settings. No files are uploaded.
 
-- The default output is `Morning News_cleaned.wav` beside the original. Use
-  `--output` for another name. The destination folder must exist. Existing
-  files are never replaced.
+- **WAV files are overwritten in place.** The tool verifies the cleaned file
+  before replacing the original. It keeps no backup. Use `--output` with a
+  different path to keep the original WAV.
+- **MP3 inputs are deleted after the verified WAV is saved**, including when
+  using `--output`. By default `Article.mp3` becomes `Article.wav` in the same
+  folder. Any existing destination WAV is replaced. The destination folder
+  must exist. If conversion, verification, or replacement fails, the MP3 remains.
 - The output is 44.1 kHz mono 16-bit PCM WAV. Temporary processing files use
   space in the output folder. Allow about 1.4 GB per hour of source audio.
 - Cleanup samples the first minute for steady hum and background noise.

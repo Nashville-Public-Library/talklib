@@ -25,8 +25,9 @@ def test_wav_pause_limit_hints_and_loudness(tmp_path):
                        r"between(t\,14\,16)+between(t\,24\,26))", 26)
     original = source.read_bytes()
     result = TLAudio(source).process()
-    assert source.read_bytes() == original
-    assert result.output_file == tmp_path / "Morning News_cleaned.wav"
+    assert source.read_bytes() != original
+    assert result.output_file.name == "Morning News.WAV"
+    assert list(tmp_path.iterdir()) == [source]
     assert result.pauses_shortened == 2
     assert result.silence_removed == pytest.approx(13, abs=0.02)
     assert result.processed_duration == pytest.approx(13, abs=0.02)
@@ -34,19 +35,17 @@ def test_wav_pause_limit_hints_and_loudness(tmp_path):
     assert [line[:12] for line in result.review_suggestions] == ["00:00:02.000", "00:00:09.000"]
     with wave.open(str(result.output_file)) as f:
         assert f.getparams()[:3] == (1, 2, 44100)
-    saved = result.output_file.read_bytes()
-    with pytest.raises(FileExistsError):
-        TLAudio(source).process()
-    assert result.output_file.read_bytes() == saved
+    assert TLAudio(source, source).process().output_file == source
 
 
 def test_cli_stereo_mp3_without_server_environment(tmp_path):
     source = recording(tmp_path / "stereo source.mp3", "0.1*sin(2*PI*550*t)", 5,
                        "-ar", "48000", "-ac", "2")
-    out = tmp_path / "new file.wav"
+    out = tmp_path / "stereo source.wav"
+    out.write_bytes(b"old output")
     env = os.environ.copy()
     env.pop("destinations", None)
-    cli = [sys.executable, "-m", "talklib.cli", "--clean-audio", source, "--output", out]
+    cli = [sys.executable, "-m", "talklib.cli", "--clean-audio", source]
     kwargs = dict(cwd=Path(__file__).resolve().parents[2], env=env, text=True, capture_output=True)
     run = subprocess.run(cli, **kwargs)
     assert run.returncode == 0, run.stderr
@@ -54,9 +53,25 @@ def test_cli_stereo_mp3_without_server_environment(tmp_path):
     with wave.open(str(out)) as f:
         assert f.getparams()[:3] == (1, 2, 44100)
         assert f.getnframes() == pytest.approx(44100 * 5, abs=50)
-    again = subprocess.run(cli, **kwargs)
-    assert again.returncode == 1
-    assert "already exists" in again.stderr
+    assert list(tmp_path.iterdir()) == [out]
+
+
+def test_mp3_explicit_destination_removes_source(tmp_path):
+    source = recording(tmp_path / "article.MP3", "0.1*sin(2*PI*440*t)", 4)
+    out = tmp_path / "custom.wav"
+    assert TLAudio(source, out).process().output_file == out
+    assert list(tmp_path.iterdir()) == [out]
+    with wave.open(str(out)) as f:
+        assert f.getparams()[:3] == (1, 2, 44100)
+
+
+def test_mp3_destination_failure_keeps_source(tmp_path):
+    source = recording(tmp_path / "article.mp3", "0.1*sin(2*PI*440*t)", 4)
+    original = source.read_bytes()
+    source.with_suffix(".wav").mkdir()
+    with pytest.raises(OSError):
+        TLAudio(source).process()
+    assert source.read_bytes() == original
 
 
 @pytest.mark.parametrize("duration,expected", [(0.2, 0.2), (2, 2), (4, 2)])
@@ -71,7 +86,10 @@ def test_silence(tmp_path, duration, expected):
 def test_untouched_short_pauses_and_end_caps(tmp_path):
     source = recording(tmp_path / "edges.wav",
                        r"0.2*sin(2*PI*450*t)*(between(t\,3\,4)+between(t\,6\,7))", 10)
-    result = TLAudio(source, normalization=False, noise_reduction=False).process()
+    out = tmp_path / "separate.wav"
+    out.write_bytes(b"old output")
+    result = TLAudio(source, out, normalization=False, noise_reduction=False).process()
+    assert result.output_file == out
     assert result.pauses_shortened == 2
     assert result.silence_removed == pytest.approx(2)
     with wave.open(str(result.output_file)) as f, wave.open(str(source)) as src:
@@ -89,15 +107,14 @@ def test_hum_is_reduced(tmp_path, hz):
         assert max(memoryview(wav.readframes(44100)).cast("h")) < 100
 
 
-def test_invalid_files_and_no_overwrite(tmp_path):
+def test_invalid_files_preserve_input(tmp_path):
     source = tmp_path / "broken.wav"
     source.write_bytes(b"invalid")
-    with pytest.raises(FileExistsError):
-        TLAudio(source, source).process()
     with pytest.raises(ValueError):
         TLAudio(source, tmp_path / "out.mp3").process()
     with pytest.raises(RuntimeError):
         TLAudio(source).process()
+    assert source.read_bytes() == b"invalid"
     assert list(tmp_path.iterdir()) == [source]
 
 
@@ -123,8 +140,13 @@ def test_noisy_room_with_quiet_speech(tmp_path):
     assert result.loudness_lufs == pytest.approx(-22, abs=0.5)
 
 
-def test_no_publish_on_verification_failure(tmp_path, monkeypatch):
-    source = recording(tmp_path / "input.wav", "0.1*sin(2*PI*550*t)", 1)
+@pytest.mark.parametrize("filename", ["input.wav", "input.mp3"])
+def test_no_publish_on_verification_failure(tmp_path, monkeypatch, filename):
+    source = recording(tmp_path / filename, "0.1*sin(2*PI*550*t)", 1)
+    original = source.read_bytes()
+    destination = source.with_suffix(".wav")
+    if source != destination:
+        destination.write_bytes(b"previous WAV")
 
     def fail(*args):
         raise RuntimeError("verify failed")
@@ -132,4 +154,6 @@ def test_no_publish_on_verification_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(processor, "_verify", fail)
     with pytest.raises(RuntimeError, match="verify failed"):
         TLAudio(source).process()
-    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_bytes() == original
+    assert destination.read_bytes() == (original if source == destination else b"previous WAV")
+    assert set(tmp_path.iterdir()) == {source, destination}

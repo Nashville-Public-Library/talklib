@@ -1,7 +1,6 @@
-"""Single-file processing with a private workspace and verified, no-clobber output."""
+"""Single-file processing with a private workspace and verified WAV replacement."""
 import json
 import math
-import os
 import subprocess
 import sys
 import wave
@@ -64,14 +63,6 @@ def _verify(path: Path, expected: int) -> int:
     return frames
 
 
-def _publish(ready: Path, output: Path):
-    # Same filesystem. Both operations fail if another job took this name.
-    if os.name == "nt":
-        ready.rename(output)
-    else:
-        os.link(ready, output)
-
-
 def _time(seconds: float) -> str:
     minutes, ms = divmod(round(seconds * 1000), 60_000)
     hours, minutes = divmod(minutes, 60)
@@ -113,21 +104,29 @@ class TLAudio:
     target_lufs: float = -22.0
 
     def process(self) -> AudioResult:
+        """Replace WAVs in place. Remove MP3 inputs after publishing their WAV."""
         source = Path(self.input_file).expanduser().absolute()
         if not source.is_file() or source.suffix.lower() not in {".wav", ".mp3"}:
             raise ValueError(f"Choose an existing WAV or MP3 file: {source}")
-        output = (Path(self.output_file).expanduser().absolute() if self.output_file is not None
-                  else source.with_name(source.stem + "_cleaned.wav"))
+        output = source if source.suffix.lower() == ".wav" else source.with_suffix(".wav")
+        if self.output_file is not None:
+            output = Path(self.output_file).expanduser().absolute()
         if output.suffix.lower() != ".wav":
             raise ValueError("The output must have a .wav extension.")
-        if os.path.lexists(output):
-            raise FileExistsError(f"Output already exists: {output}. Pick another name with --output.")
         if not 0.1 <= self.max_silence <= 2:
             raise ValueError("max_silence must be between 0.1 and 2 seconds.")
         if not -70 <= self.target_lufs <= -5:
             raise ValueError("target_lufs must be between -70 and -5.")
         with TemporaryDirectory(dir=output.parent, prefix=".talklib-") as folder:
-            return self._process(source, output, Path(folder))
+            result = self._process(source, output, Path(folder))
+        if source.suffix.lower() == ".mp3":
+            try:
+                source.unlink()
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Saved {output}, but could not remove the source MP3 {source}: {exc}"
+                ) from exc
+        return result
 
     def _process(self, source: Path, output: Path, work: Path) -> AudioResult:
         notes, hints, filters = [], [], []
@@ -175,6 +174,8 @@ class TLAudio:
                 raise RuntimeError("Could not verify output loudness.")
             if abs(measured - self.target_lufs) > 0.5:
                 notes.append(f"Check loudness. Output is more than 0.5 LU from {self.target_lufs:g} LUFS.")
-        _publish(ready, output)
+        # The workspace is on the destination filesystem. Replace in one step
+        # after all checks so a failed render never truncates the original.
+        ready.replace(output)
         return AudioResult(output, count / RATE, frames / RATE, removed / RATE, len(gaps),
                            measured, tuple(hints), tuple(notes))

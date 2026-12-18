@@ -6,9 +6,11 @@ import xml.etree.ElementTree as ET
 def parse_args():
     parser = argparse.ArgumentParser(description="use talklib in the terminal")
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--clean-audio", metavar="FILE", help="clean a single WAV or MP3 recording")
+    actions.add_argument("--clean-audio", metavar="FILE",
+                         help="overwrite a WAV in place or convert an MP3 to WAV and delete the MP3")
     cleanup = parser.add_argument_group("options for --clean-audio")
-    cleanup.add_argument("--output", metavar="WAV", help="new file (default: INPUT_cleaned.wav)")
+    cleanup.add_argument("--output", metavar="WAV",
+                         help="override the WAV destination (overwrites). MP3 inputs are still deleted")
     cleanup.add_argument("--no-noise-reduction", action="store_true", help="skip hum and noise reduction")
     cleanup.add_argument("--no-normalize", action="store_true", help="skip loudness normalization")
 
