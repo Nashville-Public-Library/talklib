@@ -80,10 +80,9 @@ AFTER you have all of the above [requirements](#requirements), install the libra
 
 ## Clean one narration recording
 
-Install the optional offline speech detector in the project's virtual environment
-with `python -m pip install -e ".[audio]"` from the repository root. For a
-published version with this feature, use `python -m pip install "talklib[audio]"`.
-Then run
+The standard talklib installation includes the offline speech detector.
+For a local checkout, run `python -m pip install -e .` from the repository
+root in your virtual environment. Then run
 
 ```powershell
 talklib --clean-audio "C:\Recordings\Morning News.wav"
@@ -97,7 +96,7 @@ The final report goes to stdout.
 
 To try the checkout without replacing an installed copy, start in the repository's
 `src` directory and use `python -m talklib.cli` in place of `talklib`. Local cleanup
-requires Python 3.12+, the audio extra and FFmpeg on PATH. It does not use the server, email, or
+requires Python 3.12+ and FFmpeg on PATH. It does not use the server, email, or
 Twilio settings. No files are uploaded.
 
 - **WAV files are overwritten in place.** The tool verifies the cleaned file
