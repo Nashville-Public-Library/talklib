@@ -22,7 +22,10 @@ class Window:
 
 
 def scan_windows(count, read_window):
-    from silero_vad_lite import SileroVAD
+    try:
+        from silero_vad_lite import SileroVAD
+    except ImportError as exc:
+        raise RuntimeError(f"Could not load talklib's speech detector: {exc}") from exc
 
     vad = SileroVAD(16000)
     # 64 seconds = 2000 frames. Preserve the detector's state across chunks.

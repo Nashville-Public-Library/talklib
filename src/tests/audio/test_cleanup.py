@@ -11,6 +11,7 @@ import pytest
 from talklib import TLAudio
 from talklib.audio import processor
 from talklib.audio import mouth
+from talklib.audio.intro import _detect
 from talklib.audio.noise import _power
 from talklib.audio.silence import RATE, Cut, pauses, shorten
 
@@ -55,6 +56,68 @@ def test_wav_pause_limit_hints_and_loudness(tmp_path, tone_bounds):
     with wave.open(str(result.output_file)) as f:
         assert f.getparams()[:3] == (1, 2, 44100)
         assert_padding(f)
+
+
+def test_opening_detection():
+    quiet = [mouth.Window(-90, -80, 0)] * 32
+    music = [mouth.Window(-23, -12, .02)] * 70
+    voice = [mouth.Window(-22, -14, .96)] * 80
+    bumper = music + voice + music + quiet
+    for opening in (quiet, music[:12], [mouth.Window(-45, -36, .05)] * 75):
+        assert _detect(opening + voice + quiet + voice) == (0, 0)
+    for n in (1, 2):
+        end, number = _detect(quiet + bumper * n + voice)
+        assert number == n
+        assert 0 < (len(quiet + bumper * n) * .032 - end) < 1.024
+    assert _detect(music + voice) == (len(music) * .032, 1)
+
+
+def test_two_bumpers_before_reading(tmp_path):
+    if " flite " not in subprocess.check_output(["ffmpeg", "-hide_banner", "-filters"], text=True):
+        pytest.skip("This FFmpeg build lacks the flite speech synthesizer")
+    source = tmp_path / "program.wav"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "flite=text='Today we are reading a story in the morning newspaper.'"
+        ",aresample=44100,adelay=13000:all=1,apad=pad_dur=1[s];"
+        "sine=f=440:d=3,adelay=1000:all=1[a];"
+        "sine=f=880:d=3,adelay=7000:all=1[b];"
+        "[s][a][b]amix=inputs=3:duration=first:normalize=0", source,
+    ], check=True)
+    result = TLAudio(source, normalization=False).process()
+    assert "Preserved 2" in result.summary()
+    assert result.pauses_shortened == 2
+    assert result.processed_duration > 12
+    with wave.open(str(source)) as f:
+        assert_padding(f)
+        # Three seconds of each signal with the three-second gap capped at two.
+        for t, hz in [(0.6, 440), (5.6, 880)]:
+            f.setpos(round(t * RATE))
+            signal = array("h", f.readframes(round(2.8 * RATE)))
+            crossings = sum(x <= 0 < y for x, y in zip(signal, signal[1:]))
+            assert crossings == pytest.approx(2.8 * hz, abs=2)
+            assert max(signal) == pytest.approx(4095, abs=2)
+
+
+def test_manual_intro_review_offsets(tmp_path, monkeypatch):
+    source = recording(tmp_path / "opening.wav",
+                       r"0.2*sin(2*PI*440*t)*(between(t\,1\,4)+between(t\,5\,9))", 9)
+    monkeypatch.setattr(processor, "find_intro", lambda _: pytest.fail("Auto detection ran"))
+    monkeypatch.setattr(processor, "speech_bounds", lambda count, read: (RATE, count))
+    monkeypatch.setattr(processor, "mouth_cuts", lambda *args: ([], [2 * RATE]))
+    result = TLAudio(source, intro_end=4, normalization=False, noise_reduction=False).process()
+    assert result.original_duration == pytest.approx(9)
+    assert result.review_suggestions[0].startswith("00:00:05.500")
+    assert "00:00:05.000" in result.summary()
+
+
+@pytest.mark.parametrize("end", [-1, float("nan"), 10])
+def test_invalid_intro_preserves_source(tmp_path, end):
+    source = recording(tmp_path / "opening.wav", "0.1*sin(2*PI*440*t)", 3)
+    original = source.read_bytes()
+    with pytest.raises(ValueError, match="intro-end"):
+        TLAudio(source, intro_end=end, noise_reduction=False).process()
+    assert source.read_bytes() == original
 
 
 def test_cli_stereo_mp3_without_server_environment(tmp_path):
@@ -198,7 +261,7 @@ def test_denoise_preserves_both_edges(tmp_path, tone_bounds):
     source = recording(tmp_path / "edges.wav",
                        r"0.002*sin(2*PI*310*t)+0.3*cos(2*PI*510*t)*(lt(t\,2)+gt(t\,3.5))", 6)
     result = TLAudio(source, normalization=False).process()
-    assert "13 dB noise reduction" in result.summary()
+    assert "11.7 dB noise reduction" in result.summary()
     assert result.processed_duration == pytest.approx(7, abs=0.001)
     with wave.open(str(result.output_file)) as f:
         assert_padding(f)

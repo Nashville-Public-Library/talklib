@@ -108,7 +108,19 @@ Twilio settings. No files are uploaded.
   must exist. If conversion, verification, or replacement fails, the MP3 remains.
 - The output is 44.1 kHz mono 16-bit PCM WAV. Temporary processing files use
   space in the output folder. Allow about 1.4 GB per hour of source audio.
-- Cleanup samples the first minute to tune hum removal, a 13 dB spectral
+- Cleanup checks the first two minutes for one or two musical bumpers.
+  The report shows the protected end time in the source. Music and voiceovers
+  in that opening bypass noise reduction, click removal and speech trimming.
+  The tool still trims leading silence, limits silent breaks to two seconds
+  and normalizes the complete program. The first sound after the half-second
+  pad can be music.
+- Automatic detection looks for sustained sound before speech and a quiet
+  break. It can miss spoken intros or mistake loud background sounds for music.
+  For a known opening, choose a point in the gap after the last bumper, in
+  seconds from the start of the original file. For example,
+  `talklib --clean-audio "Article.wav" --intro-end 45` protects the first
+  45 seconds. Use `--intro-end 0` to force ordinary narration cleanup.
+- Cleanup samples the first minute of narration to tune hum removal, an 11.7 dB spectral
   noise reduction setting and a gentle gate. Actual attenuation varies with
   the recording. Use `--no-noise-reduction` to disable these filters.
 - A local Silero speech detector estimates the first and last words. The tool

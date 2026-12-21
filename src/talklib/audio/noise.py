@@ -3,6 +3,7 @@ import math
 from array import array
 
 PROFILE_RATE = 2000
+NOISE_REDUCTION_DB = 11.7
 _TONES = (50, 60, 100, 120, 150, 180, 200, 240)
 
 
@@ -47,7 +48,7 @@ def noise_filters(profile: bytes) -> list[str]:
     gate = 10 ** (max(-75, min(-42, voice - 24, floor + 9)) / 20)
     filters += [
         "highpass=f=55", "apad=pad_len=1102",
-        f"afftdn=nr=13:nf={nf:.1f}:gs=5",
+        f"afftdn=nr={NOISE_REDUCTION_DB:g}:nf={nf:.1f}:gs=5",
         # Compensate afftdn's two 551-sample hops at 44.1 kHz.
         "atrim=start_sample=1102", "asetpts=PTS-STARTPTS",
         f"agate=threshold={gate:.2g}:range=0.28:ratio=2.25:attack=3:release=135",

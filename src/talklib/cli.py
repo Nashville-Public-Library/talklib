@@ -14,6 +14,8 @@ def parse_args():
     cleanup.add_argument("--no-noise-reduction", action="store_true", help="skip hum and noise reduction")
     cleanup.add_argument("--keep-mouth-clicks", action="store_true", help="skip isolated mouth click edits")
     cleanup.add_argument("--no-normalize", action="store_true", help="skip loudness normalization")
+    cleanup.add_argument("--intro-end", type=float, metavar="SECONDS",
+                         help="protect the opening up to this time in the source (default: auto, 0 disables)")
 
     feed_template_help = "Generate an RSS feed template in the current directory"
     actions.add_argument('--feed-template', action='store_true', help=feed_template_help)
@@ -30,7 +32,7 @@ def parse_args():
 
     args = parser.parse_args()
     if args.clean_audio is None and (args.output or args.no_noise_reduction or args.no_normalize
-                                    or args.keep_mouth_clicks):
+                                    or args.keep_mouth_clicks or args.intro_end is not None):
         parser.error("audio options require --clean-audio FILE")
     return args
 
@@ -117,6 +119,7 @@ def main():
                 noise_reduction=not args.no_noise_reduction,
                 remove_mouth_clicks=not args.keep_mouth_clicks,
                 normalization=not args.no_normalize,
+                intro_end=args.intro_end,
             )
             result = _clean_with_progress(audio)
         except (OSError, ValueError, RuntimeError) as exc:

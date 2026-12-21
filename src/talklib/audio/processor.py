@@ -10,8 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .edges import PAD, finish, speech_bounds
+from .intro import SCAN_SECONDS, find_intro, prepend
 from .mouth import mouth_cuts, scan_windows
-from .noise import PROFILE_RATE, noise_filters
+from .noise import NOISE_REDUCTION_DB, PROFILE_RATE, noise_filters
 from .silence import LEVEL_FILTER, RATE, WIDTH, pauses, shorten
 
 _FLOAT = "f32le" if sys.byteorder == "little" else "f32be"
@@ -109,6 +110,7 @@ class TLAudio:
     max_silence: float = 2.0
     target_lufs: float = -22.0
     remove_mouth_clicks: bool = True
+    intro_end: float | None = None
 
     def process(self, *, progress: Callable[[int, str], None] | None = None) -> AudioResult:
         """Process one file. Optional progress reports completed stages and current work."""
@@ -124,6 +126,8 @@ class TLAudio:
             raise ValueError("max_silence must be between 0.1 and 2 seconds.")
         if not -70 <= self.target_lufs <= -5:
             raise ValueError("target_lufs must be between -70 and -5.")
+        if self.intro_end is not None and (not math.isfinite(self.intro_end) or self.intro_end < 0):
+            raise ValueError("--intro-end must be a non-negative number of seconds.")
         with TemporaryDirectory(dir=output.parent, prefix=".talklib-") as folder:
             result = self._process(source, output, Path(folder), progress or (lambda *_: None))
         if source.suffix.lower() == ".mp3":
@@ -138,9 +142,22 @@ class TLAudio:
     def _process(self, source: Path, output: Path, work: Path,
                  progress: Callable[[int, str], None]) -> AudioResult:
         notes, hints, filters = [], [], []
+        split = self.intro_end
+        if split is None:
+            progress(0, "Checking for intro music")
+            opening = _run(work, "-i", source, *_AUDIO, "-t", str(SCAN_SECONDS),
+                           "-ar", "16000", "-ac", "1", "-f", _FLOAT, "pipe:1")
+            split, number = find_intro(opening)
+            del opening
+        seek = ["-ss", str(split)] if split else []
+        lead = work / "intro.pcm"
+        if split:
+            _run(work, "-i", source, *_AUDIO, "-t", str(split), *_RAW, lead)
+            label = f"{number} bumper(s)" if self.intro_end is None else "opening"
+            notes.append(f"Preserved {label} through {_time(split)} in source.")
         progress(0, "Reducing background noise" if self.noise_reduction else "Decoding audio")
         if self.noise_reduction:
-            profile = _run(work, "-i", source, *_AUDIO, "-t", "60", "-ar", str(PROFILE_RATE),
+            profile = _run(work, *seek, "-i", source, *_AUDIO, "-t", "60", "-ar", str(PROFILE_RATE),
                            "-ac", "1", "-f", _FLOAT, "pipe:1")
             filters = noise_filters(profile)
             for item in filters:
@@ -148,20 +165,22 @@ class TLAudio:
                     frequency = item.removeprefix("bandreject=f=").split(":")[0]
                     notes.append(f"Reduced steady hum at {frequency} Hz.")
                 elif item.startswith("afftdn"):
-                    notes.append("Applied 13 dB noise reduction setting and a gentle noise gate.")
+                    notes.append(f"Applied {NOISE_REDUCTION_DB:g} dB noise reduction setting and a gentle noise gate.")
 
         raw = work / "decoded.pcm"
         chain = ["aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono",
                  *filters]
-        _run(work, "-i", source, *_AUDIO, "-af", ",".join(chain), *_RAW, raw)
+        _run(work, *seek, "-i", source, *_AUDIO, "-af", ",".join(chain), *_RAW, raw)
         count = raw.stat().st_size // WIDTH
+        if split and not count:
+            raise ValueError("No audio after --intro-end. Choose a time before the reading.")
         def read_window(left, length, path=raw):
             return _run(work, *_RAW, "-ss", str(left / RATE), "-i", path,
                         "-t", str(length / RATE), "-ar", "16000", "-f", _FLOAT, "pipe:1")
 
         progress(1, "Finding first and last words")
         start, end = speech_bounds(count, read_window)
-        notes.append(f"Speech detected from {_time(start / RATE)} to {_time(end / RATE)} in source.")
+        notes.append(f"Speech detected from {_time(split + start / RATE)} to {_time(split + end / RATE)} in source.")
         clicks, review = [], []
         progress(2, "Removing mouth clicks" if self.remove_mouth_clicks else "Trimming ends")
         if self.remove_mouth_clicks:
@@ -185,13 +204,17 @@ class TLAudio:
             pos = pos - start - sum(c.removed for c in clicks if c.start + c.removed <= pos)
             if not any(c.start <= pos < c.start + c.removed for c in cuts):
                 markers.append((pos, "Possible click near speech. Left intact."))
-        for pos, message in sorted(markers):
-            offset = sum(c.removed for c in cuts if c.start + c.removed <= pos)
-            hints.append(f"{_time((PAD + pos - offset) / RATE)}  {message}")
         edited = shorten(speech, cuts, 0, length)
         if edited != speech:
             speech.unlink()
-        expected = length - sum(c.removed for c in cuts) + 2 * PAD
+        prefix = intro_pauses = intro_removed = 0
+        if split:
+            edited, prefix, intro_pauses, intro_removed = prepend(
+                lead, edited, start, round(self.max_silence * RATE))
+        for pos, message in sorted(markers):
+            offset = sum(c.removed for c in cuts if c.start + c.removed <= pos)
+            hints.append(f"{_time((PAD + prefix + pos - offset) / RATE)}  {message}")
+        expected = prefix + length - sum(c.removed for c in cuts) + 2 * PAD
         if expected * 2 >= 2**32 - 65536:
             raise ValueError("Recording exceeds the standard WAV size limit. Use a shorter recording.")
 
@@ -221,6 +244,6 @@ class TLAudio:
         # after all checks so a failed render never truncates the original.
         progress(7, "Saving WAV")
         ready.replace(output)
-        silence_removed = sum(g.removed for g in gaps) / RATE
-        return AudioResult(output, count / RATE, frames / RATE, silence_removed, len(gaps),
-                           measured, tuple(hints), tuple(notes))
+        silence_removed = (intro_removed + sum(g.removed for g in gaps)) / RATE
+        return AudioResult(output, split + count / RATE, frames / RATE, silence_removed,
+                           intro_pauses + len(gaps), measured, tuple(hints), tuple(notes))
