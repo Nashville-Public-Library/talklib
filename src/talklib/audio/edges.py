@@ -18,7 +18,7 @@ def _edge(audio: bytes, tail: bool) -> int | None:
     try:
         from silero_vad_lite import SileroVAD
     except ImportError as exc:
-        raise RuntimeError("Install talklib[audio] to enable speech detection.") from exc
+        raise RuntimeError(f"Could not load talklib's speech detector: {exc}") from exc
 
     vad = SileroVAD(_VAD_RATE)
     step = _HOP * 4
