@@ -15,7 +15,7 @@ coverage==6.5.0
 cryptography==50.0.0
 decorator==5.1.1
 Deprecated==1.2.14
-docutils==0.20.1
+docutils==0.23.2
 exceptiongroup==1.0.4
 fabric==3.2.2
 ffmpeg-python==0.2.0
