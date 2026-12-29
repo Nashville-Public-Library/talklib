@@ -1,4 +1,5 @@
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 import glob
 import os
 import shutil
@@ -293,22 +294,24 @@ Is this a permalink show? Did you forget to set the is_permalink attribute?\n\n\
             raise a (to_send)
 
     def __check_feed_updated(self) -> bool:
-        '''
-        get the ET object from the get_feed function, 
-        then parse through it to check whether there is an entry with today's date.
-        If yes, return True.
-
-        The format for this date is a standard format (E.G. '17 Oct 2022') set by 
-        a standards organization. Most podcasts/RSS feeds follow this standard.
-        '''
+        '''Check the first item's publication date in the computer's local timezone.'''
         root = self.__get_feed()
-        channel = root.find('channel')
-        item = channel.find('item')  # 'find' only returns the first match!
-        pub_date = item.find('pubDate').text
-        today = datetime.now().strftime("%a, %d %b %Y")
-        if today in pub_date:
+        item = root.find('channel/item')
+        if item is None:
+            return False
+        pub_date = item.findtext('pubDate', '').strip()
+        today = datetime.now().date()
+        try:
+            published = parsedate_to_datetime(pub_date)
+            if published.tzinfo is not None:
+                published = published.astimezone()
+            updated = published.date() == today
+        except (ValueError, OverflowError):
+            # Keep supporting feeds that provide only a calendar date.
+            updated = pub_date == today.strftime("%a, %d %b %Y")
+        if updated:
             self.__prep_syslog(message='The feed is updated.')
-            return True
+        return updated
 
     def __get_RSS_audio_url(self) -> str:
         '''TODO: explain'''
