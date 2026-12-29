@@ -1,3 +1,8 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
 from pydantic_core import ValidationError
 import pytest
 
@@ -22,6 +27,53 @@ def template_rss():
 
 def test_check_feed_updated(template_rss: TLShow):
     assert template_rss._TLShow__check_feed_updated()
+
+
+@pytest.mark.parametrize("month", [1, 7])
+@pytest.mark.parametrize("offset", [timezone.utc, timezone(timedelta(hours=10))])
+def test_feed_uses_local_publication_day(template_rss, month, offset):
+    # Express a late local broadcast in the feed's timezone. In Nashville,
+    # 23:30 is already the following UTC day in both winter and summer.
+    local = datetime(2026, month, 7, 23, 30)
+    stamp = format_datetime(local.astimezone(offset), usegmt=offset == timezone.utc)
+    feed = ET.fromstring(
+        f"<rss><channel><item><pubDate>{stamp}</pubDate></item></channel></rss>"
+    )
+    with (
+        patch.object(TLShow, "_TLShow__get_feed", return_value=feed),
+        patch("talklib.show.datetime") as clock,
+    ):
+        clock.now.return_value = local
+        assert template_rss._TLShow__check_feed_updated() is True
+        clock.now.return_value = local + timedelta(hours=1)
+        assert not template_rss._TLShow__check_feed_updated()
+
+
+@pytest.mark.parametrize("stamp, expected", [
+    ("Wed, 07 Jan 2026 13:30:00", True),
+    ("Wed, 07 Jan 2026", True),
+    ("Tue, 06 Jan 2026", False),
+    ("invalid", False),
+])
+def test_feed_uses_first_item_for_dates_without_a_zone(template_rss, stamp, expected):
+    feed = ET.fromstring(
+        f"<rss><channel><item><pubDate>{stamp}</pubDate></item>"
+        "<item><pubDate>Wed, 07 Jan 2026</pubDate></item></channel></rss>"
+    )
+    with (
+        patch.object(TLShow, "_TLShow__get_feed", return_value=feed),
+        patch("talklib.show.datetime") as clock,
+    ):
+        clock.now.return_value = datetime(2026, 1, 7, 19)
+        assert template_rss._TLShow__check_feed_updated() is expected
+
+
+@pytest.mark.parametrize("items", ["", "<item/>", "<item><pubDate/></item>"])
+def test_feed_without_a_publication_date_is_not_current(template_rss, items):
+    feed = ET.fromstring(f"<rss><channel>{items}</channel></rss>")
+    with patch.object(TLShow, "_TLShow__get_feed", return_value=feed):
+        assert template_rss._TLShow__check_feed_updated() is False
+
 
 def test_get_audio_url(template_rss: TLShow):
     assert type(template_rss._TLShow__get_RSS_audio_url()) == str

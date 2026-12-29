@@ -268,7 +268,9 @@ optional
 
 The minimum attributes you must set are `show`, `show_filename`, and `url`.
 
-For RSS shows, the first `<item>` in the feed must have a `<pubDate>` containing today's date in `ddd, DD Mon YYYY` format (for example, `Wed, 07 Oct 2026`), using the date on the computer running the script. `TLShow` checks only the first item and retries the check up to three times. If that item is not dated today, processing stops without downloading audio or removing existing destination files, and an error notification is sent if notifications are enabled. The script does not search later items or fall back to an older episode.
+For RSS shows, `TLShow` checks whether the first `<item>` was published today on the computer running the script. It converts a `<pubDate>` with a timezone to local time before comparing dates. For example, `Thu, 08 Jan 2026 05:30:00 GMT` is still Wednesday evening in Nashville. Timestamps without a timezone and date-only values such as `Wed, 07 Oct 2026` use the calendar date as written.
+
+`TLShow` checks only the first item and retries the check up to three times. If that item is not dated today, processing stops without downloading audio or removing existing destination files, and an error notification is sent if notifications are enabled. The script does not search later items or fall back to an older episode.
 
 Here is an example script:
 
